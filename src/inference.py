@@ -175,6 +175,14 @@ _TERMINUS_UNCERTAINTY_SEC = 150
 # itself is (372-387 s from 1 stop ahead to 10).
 _TERMINUS_MODEL_UNCERTAINTY_SEC = 400
 
+# The model reads a vehicle that has sat for minutes as about to move.  One that
+# has sat this long matched to a trip is on a layover or out of service, and its
+# ETAs are an hour wrong (route 133, 2026-11-22: a bus parked 75-130 min before
+# each run, MAE 1209 s; 992, 2302, 122 show the same at 20-76 min).  Past this,
+# publish nothing for it until it moves.  Schedule-served trams and trolleybuses
+# are answered before this check.
+_MAX_IDLE_SEC = 900.0
+
 _HALF_DAY_SEC = 12 * 3600
 _DAY_SEC      = 24 * 3600
 
@@ -2004,6 +2012,9 @@ def run_inference(gtfs_data: dict, model_data: dict, trackers: dict,
                 })
                 continue
             terminus_unc = _TERMINUS_MODEL_UNCERTAINTY_SEC
+
+        if still > _MAX_IDLE_SEC:
+            continue
 
         preds_sec = predict_live(model_data, build_features_live(
             model_data, live, vid, trip_id, v_dist, feed_t, feature_rows, gtfs_data))

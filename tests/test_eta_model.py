@@ -1574,3 +1574,37 @@ class TestDedupeTripInstances:
         from src.inference import dedupe_trip_instances
         ups = [self._u("a", date="20261101"), self._u("b", date="20261102")]
         assert dedupe_trip_instances(ups) is ups
+
+
+# ---------------------------------------------------------------------------
+# Long idle: a parked vehicle matched to a trip is not "about to arrive"
+# ---------------------------------------------------------------------------
+
+class TestLongIdleWithheld:
+    """Route 133 on 2026-11-22: one bus matched to its next trip while parked
+    75-130 min at the terminus, MAE 1209 s.  The model assumes a bus that has
+    sat for minutes is about to leave; past MAX_IDLE_SEC it publishes nothing."""
+
+    def _feed(self, gtfs, meters, idle_sec, route_type=3):
+        from google.transit import gtfs_realtime_pb2
+        now = datetime.now(timezone.utc)
+        data = _compact_data(gtfs, route_type=route_type, start_sec=0.0)
+        # Anchor the stationary clock idle_sec in the past, where the vehicle is now.
+        trackers = {"v1": {"status": "on_route", "off": 0, "on": 0,
+                           "still": (now.timestamp() - idle_sec, meters, TRIP_ID)}}
+        vp = _vp_bytes(LAT, _lon_at(meters), ts=now)
+        feed = gtfs_realtime_pb2.FeedMessage()
+        feed.ParseFromString(run_inference(data, _constant_model(300.0), trackers, vp))
+        return feed
+
+    def test_bus_parked_an_hour_at_terminus_withheld(self, gtfs):
+        assert len(self._feed(gtfs, 2.0, 3600.0).entity) == 0
+
+    def test_bus_parked_an_hour_mid_route_withheld(self, gtfs):
+        assert len(self._feed(gtfs, 1200.0, 3600.0).entity) == 0
+
+    def test_short_layover_still_served(self, gtfs):
+        assert len(self._feed(gtfs, 2.0, 300.0).entity) == 1
+
+    def test_moving_vehicle_unaffected(self, gtfs):
+        assert len(self._feed(gtfs, 1200.0, 0.0).entity) == 1
