@@ -14,6 +14,7 @@ from typing import Iterable, Iterator
 
 import boto3
 import pandas as pd
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from dotenv import load_dotenv
 from google.transit import gtfs_realtime_pb2
@@ -55,6 +56,8 @@ def _make_client() -> "boto3.client":
         aws_access_key_id=R2_ACCESS_KEY_ID,
         aws_secret_access_key=R2_SECRET_ACCESS_KEY,
         region_name="auto",
+        # R2 throws sporadic InternalError 500s; one must not abort a whole day.
+        config=Config(retries={"mode": "adaptive", "max_attempts": 10}),
     )
 
 
