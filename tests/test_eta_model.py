@@ -503,6 +503,31 @@ class TestBearingMatcher:
         tid, _, _ = infer_trip("R", "tr", 500.0, 0.0, 90.0, data)
         assert tid == "tf"
 
+    def _assign_only_reverse(self, speed, ambiguous=False):
+        from src.inference import assign_trips
+        data = self._data()
+        data["route_trips"]["R"] = ["tr"]
+        if ambiguous:
+            data["ambiguous_shapes"] = {"r"}
+        return assign_trips([{"key": 0, "route_id": "R", "reported": None,
+                              "vx": 500.0, "vy": 0.0, "bearing": 90.0,
+                              "speed": speed, "prev": None}], data)
+
+    def test_moving_vehicle_never_takes_an_opposite_direction_run(self):
+        # Only the West-bound run is left (the East-bound one is over an hour
+        # late, say); a bus driving East must match nothing rather than it.
+        assert self._assign_only_reverse(speed=8.0) == {}
+
+    def test_stopped_vehicle_may_take_an_opposite_direction_run(self):
+        # At a terminus the bus still faces the way it arrived, while its next
+        # run leaves the other way: heading alone must not rule that run out.
+        assert self._assign_only_reverse(speed=0.0)[0][0] == "tr"
+
+    def test_ambiguous_shape_keeps_opposite_direction_run(self):
+        # A shape that drives the same street both ways has an unreliable
+        # nearest-segment tangent, so heading must not veto it.
+        assert self._assign_only_reverse(speed=8.0, ambiguous=True)[0][0] == "tr"
+
     def test_no_bearing_falls_back_to_distance(self):
         data = self._data()
         tid, dist, _ = infer_trip("R", None, 500.0, 0.0, None, data)
@@ -1588,7 +1613,10 @@ class TestLongIdleWithheld:
     def _feed(self, gtfs, meters, idle_sec, route_type=3):
         from google.transit import gtfs_realtime_pb2
         now = datetime.now(timezone.utc)
-        data = _compact_data(gtfs, route_type=route_type, start_sec=0.0)
+        local = now.astimezone(ZoneInfo("Europe/Kiev"))
+        # Trip starts now, so the match does not depend on when the test runs.
+        data = _compact_data(gtfs, route_type=route_type,
+                             start_sec=local.hour * 3600 + local.minute * 60 + local.second)
         # Anchor the stationary clock idle_sec in the past, where the vehicle is now.
         trackers = {"v1": {"status": "on_route", "off": 0, "on": 0,
                            "still": (now.timestamp() - idle_sec, meters, TRIP_ID)}}

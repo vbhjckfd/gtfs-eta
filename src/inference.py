@@ -107,6 +107,12 @@ _MAX_MATCH_DEVIATION_SEC = 3600.0
 _STICKY_SEC = 600.0
 _STICKY_MAX_AGE_SEC = 180.0
 _STICKY_SCORE = _PROGRESS_W * _STICKY_SEC / _PROGRESS_TIME_CAP_SEC
+# A vehicle moving faster than this (m/s) never matches a run heading the other
+# way.  Bearing alone is only a 0.3-weight penalty, so once the right run fell
+# past _MAX_MATCH_DEVIATION_SEC the opposite run was the only candidate left and
+# won: route 133 on 2026-12-05 drove ~2 h late on opposite-direction runs.  A
+# stopped vehicle is exempt — at a terminus it faces the way it arrived.
+_MOVING_SPEED_MPS = 1.0
 
 # Idling-at-origin guard: a vehicle parked at (≈) the shape start with no
 # measurable forward motion is waiting for its departure.  How that departure is
@@ -574,6 +580,7 @@ def infer_trip(
 def _infer_trip_ranked(
     route_id, reported_trip_id, vx, vy, bearing, data,
     active_service_ids=None, now_sec=None, exclude=frozenset(), prev_trip=None,
+    speed=None,
 ):
     """``(trip_id, spatial_dist, tangent_bearing, rank)`` for a vehicle snapshot.
 
@@ -582,7 +589,8 @@ def _infer_trip_ranked(
     score wins.  Trips in *exclude* — already owned by another vehicle — are
     never returned, so a vehicle that lost its best run settles on its next.
     *prev_trip*, the vehicle's match on the previous push, is credited
-    _STICKY_SEC of deviation.
+    _STICKY_SEC of deviation.  A vehicle faster than _MOVING_SPEED_MPS never
+    matches a run heading the other way.
 
     Combines spatial distance with heading alignment so opposite-direction
     shape variants — which sit on top of each other and defeat pure
@@ -667,6 +675,9 @@ def _infer_trip_ranked(
     prev_info = data["trip_index"].get(prev_trip) if prev_trip else None
     prev_shape = prev_info["shape_id"] if prev_info else None
 
+    moving = bearing is not None and speed is not None and speed > _MOVING_SPEED_MPS
+    # A shape driving the same street both ways has no trustworthy tangent here.
+    ambiguous = data.get("ambiguous_shapes", ())
     best_id, best_dist, best_tangent, best_score = None, math.inf, 0.0, math.inf
     for tid in candidates:
         trip = data["trip_index"].get(tid)
@@ -683,6 +694,9 @@ def _infer_trip_ranked(
         if match is None:
             continue
         d, tangent, dist_along = match
+        if (moving and shape_id not in ambiguous
+                and _bearing_diff(bearing, tangent) > _BEARING_WRONG_DEG):
+            continue
 
         dev = (
             schedule_deviation(tid, dist_along, now_sec, data)
@@ -712,7 +726,8 @@ def assign_trips(requests: list[dict], data: dict, active_service_ids=None,
     """Match every vehicle of one snapshot, giving each trip to one vehicle.
 
     *requests* are ``{"key", "route_id", "reported", "vx", "vy", "bearing"}``,
-    plus an optional ``"prev"`` (the vehicle's previous run, see _STICKY_SEC);
+    plus optional ``"prev"`` (the vehicle's previous run, see _STICKY_SEC) and
+    ``"speed"`` (m/s, see _MOVING_SPEED_MPS);
     returns ``key -> (trip_id, spatial_dist, tangent)`` for the vehicles that
     matched.
 
@@ -728,7 +743,7 @@ def assign_trips(requests: list[dict], data: dict, active_service_ids=None,
     def match(r, exclude=frozenset()):
         return _infer_trip_ranked(
             r["route_id"], r["reported"], r["vx"], r["vy"], r["bearing"], data,
-            active_service_ids, now_sec, exclude, r.get("prev"),
+            active_service_ids, now_sec, exclude, r.get("prev"), r.get("speed"),
         )
 
     results = {r["key"]: match(r) for r in requests}
@@ -1840,6 +1855,7 @@ def run_inference(gtfs_data: dict, model_data: dict, trackers: dict,
             "key": i, "route_id": route_id, "reported": str(trp.trip_id),
             "vx": vx, "vy": vy,
             "bearing": float(pos.bearing) if pos.HasField("bearing") else None,
+            "speed": float(pos.speed) if pos.HasField("speed") else None,
             "prev": (prev[2] if prev is not None
                      and feed_ts - prev[0] <= _STICKY_MAX_AGE_SEC else None),
         })
