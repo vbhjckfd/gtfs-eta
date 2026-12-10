@@ -9,6 +9,7 @@ Free, open **GTFS Realtime** feeds for every tram, trolleybus and bus in Lviv, U
 | **TripUpdates** (predicted arrivals) | `https://eta.lad.lviv.ua/feed/trip_updates.pb` |
 | **VehiclePositions** (cleaned, trip-matched) | `https://eta.lad.lviv.ua/feed/vehicle_positions.pb` |
 | **GTFS static** (operator's schedule) | `https://track.ua-gis.com/gtfs/lviv/static.zip` |
+| **GTFS static, suburban trains** (stations inside Lviv, timetable only, no realtime) | `https://api.lad.lviv.ua/rail/gtfs.zip` |
 | Docs page for consumers (EN/UA) | [eta.lad.lviv.ua](https://eta.lad.lviv.ua/) |
 | Health check | [gtfs-eta.vbhjckfd.workers.dev/health](https://gtfs-eta.vbhjckfd.workers.dev/health) |
 | Rider-facing app built on it | [lad.lviv.ua](https://lad.lviv.ua) |

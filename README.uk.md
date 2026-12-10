@@ -9,6 +9,7 @@
 | **TripUpdates** (прогноз прибуття) | `https://eta.lad.lviv.ua/feed/trip_updates.pb` |
 | **VehiclePositions** (очищені, з прив'язкою до рейсів) | `https://eta.lad.lviv.ua/feed/vehicle_positions.pb` |
 | **GTFS static** (розклад перевізника) | `https://track.ua-gis.com/gtfs/lviv/static.zip` |
+| **GTFS static, приміські поїзди** (станції в межах Львова, лише розклад, без реального часу) | `https://api.lad.lviv.ua/rail/gtfs.zip` |
 | Сторінка документації для споживачів (EN/UA) | [eta.lad.lviv.ua](https://eta.lad.lviv.ua/) |
 | Перевірка стану | [gtfs-eta.vbhjckfd.workers.dev/health](https://gtfs-eta.vbhjckfd.workers.dev/health) |
 | Застосунок для пасажирів на цих даних | [lad.lviv.ua](https://lad.lviv.ua) |
