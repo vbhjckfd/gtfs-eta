@@ -1154,6 +1154,27 @@ class TestVehiclePositions:
         assert v.congestion_level == VP.SEVERE_CONGESTION
         assert v.stop_id == "stop3"
 
+    def test_encode_vehicle_positions_label_and_direction(self):
+        from google.transit import gtfs_realtime_pb2
+        records = [{
+            "vehicle_id": "4036", "label": "135", "trip_id": TRIP_ID,
+            "route_id": ROUTE_ID, "direction_id": 1, "lat": LAT, "lon": LON0,
+        }]
+        feed = gtfs_realtime_pb2.FeedMessage()
+        feed.ParseFromString(encode_vehicle_positions(records, 1786000000))
+        v = feed.entity[0].vehicle
+        assert v.vehicle.label == "135"
+        assert v.trip.direction_id == 1
+
+    def test_encode_vehicle_positions_omits_unknown_label_and_direction(self):
+        from google.transit import gtfs_realtime_pb2
+        records = [{"vehicle_id": "4036", "trip_id": TRIP_ID, "lat": LAT, "lon": LON0}]
+        feed = gtfs_realtime_pb2.FeedMessage()
+        feed.ParseFromString(encode_vehicle_positions(records, 1786000000))
+        v = feed.entity[0].vehicle
+        assert not v.vehicle.HasField("label")
+        assert not v.trip.HasField("direction_id")
+
 
 # ---------------------------------------------------------------------------
 # Staleness anchoring (upstream clock skew)
@@ -1392,6 +1413,38 @@ class TestTripInstanceFields:
         assert tu.trip.direction_id == 1
         assert tu.timestamp == 1786000000
         assert tu.delay == -42
+
+    def test_encoder_publishes_vehicle_label(self):
+        tu = _encode_one(
+            [{"stop_id": "stop1", "stop_sequence": 2, "stops_ahead": 1, "seconds": 100.0}],
+            label="135",
+        ).entity[0].trip_update
+        assert tu.vehicle.label == "135"
+
+    @pytest.mark.parametrize("encode", ["tu", "vp"])
+    def test_header_carries_static_feed_version(self, encode):
+        """FeedHeader.feed_version (field 4) is newer than the installed bindings,
+        so read it back the way an up-to-date consumer would: as field 4 of the
+        header, a length-delimited string."""
+        from google.protobuf.unknown_fields import UnknownFieldSet
+        from google.transit import gtfs_realtime_pb2
+        now = datetime.now(tz=timezone.utc)
+        if encode == "tu":
+            raw = encode_trip_updates([{
+                "vehicle_id": "v1", "trip_id": TRIP_ID, "snap_ts": now,
+                "predictions": [{"stop_id": "stop1", "stop_sequence": 2,
+                                 "stops_ahead": 1, "seconds": 100.0}],
+            }], int(now.timestamp()), feed_version="6.510")
+        else:
+            raw = encode_vehicle_positions(
+                [{"vehicle_id": "v1", "trip_id": TRIP_ID, "lat": LAT, "lon": LON0}],
+                int(now.timestamp()), feed_version="6.510")
+        feed = gtfs_realtime_pb2.FeedMessage()
+        feed.ParseFromString(raw)
+        assert len(feed.entity) == 1
+        assert feed.header.gtfs_realtime_version == "2.0"
+        fields = {f.field_number: f.data for f in UnknownFieldSet(feed.header)}
+        assert fields == {4: b"6.510"}
 
     def test_fields_omitted_when_unknown(self):
         """An export predating these keys must produce the old feed exactly."""

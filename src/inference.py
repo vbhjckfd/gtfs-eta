@@ -13,6 +13,8 @@ Compatible with the data produced by scripts/export_worker_data.py:
   route_trips    route_id → [trip_id, ...]
   route_types    route_id → GTFS route_type int
   feed_timezone  IANA zone name of the feed's local time
+  feed_version   feed_info.txt feed_version, echoed in both feed headers
+                 (absent: header field omitted)
   calendar       calendar.txt rows (service_id, weekday flags, start/end date)
   calendar_dates calendar_dates.txt rows (service_id, date, exception_type)
   ambiguous_shapes  set of shape_ids that self-intersect (out-and-back
@@ -46,6 +48,7 @@ from datetime import datetime, time as dtime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as _np
+from google.protobuf.internal.encoder import _VarintBytes
 from google.transit import gtfs_realtime_pb2
 
 from src.utm import project_xy
@@ -1412,8 +1415,29 @@ def _bias_correction_for(table: dict | None, horizon: int) -> float:
     return float(v)
 
 
+def _serialize_feed(feed, feed_version: str | None) -> bytes:
+    """Serialize ``feed``, stamping ``FeedHeader.feed_version`` when known.
+
+    feed_version (header field 4) names the static feed the realtime data was
+    built against: the operator republishes static.zip without notice and trip
+    ids change with it, so consumers need to know which version to join to.
+    The field is newer than every published gtfs-realtime-bindings release, so
+    it is written as raw wire bytes: the header is emitted first, as protobuf
+    writers do, with the extra string field appended to it.
+    """
+    if not feed_version:
+        return feed.SerializeToString()
+    version = feed_version.encode()
+    header = (feed.header.SerializeToString()
+              + b"\x22" + _VarintBytes(len(version)) + version)
+    feed.ClearField("header")
+    return (b"\x0a" + _VarintBytes(len(header)) + header
+            + feed.SerializePartialToString())
+
+
 def encode_trip_updates(
-    updates: list[dict], feed_ts: int, uncertainty_by_horizon: dict | None = None
+    updates: list[dict], feed_ts: int, uncertainty_by_horizon: dict | None = None,
+    feed_version: str | None = None,
 ) -> bytes:
     # Use wall-clock time for the header and staleness filter.
     # feed_ts is the VP feed's capture timestamp and can be 30–90 s behind
@@ -1443,6 +1467,10 @@ def encode_trip_updates(
         if u.get("direction_id") is not None:
             tu.trip.direction_id = int(u["direction_id"])
         tu.vehicle.id = u["vehicle_id"]
+        # Fleet number painted on the vehicle; upstream ships it as
+        # license_plate, but it is what the spec calls the rider-visible label.
+        if u.get("label"):
+            tu.vehicle.label = u["label"]
         # When these predictions were computed — i.e. how old the vehicle fix
         # behind them is. The header timestamp is the *publish* time and is
         # always fresh, so without this a prediction made from a 170 s-old
@@ -1527,7 +1555,7 @@ def encode_trip_updates(
 
         if stop_count == 0:
             del feed.entity[-1]
-    return feed.SerializeToString()
+    return _serialize_feed(feed, feed_version)
 
 
 # Vehicle is treated as dwelling AT its next stop (rather than IN_TRANSIT_TO it)
@@ -1568,7 +1596,9 @@ def _dwell_for(table: dict | None, route_type) -> int:
     return int(value)
 
 
-def encode_vehicle_positions(records: list[dict], feed_ts: int) -> bytes:
+def encode_vehicle_positions(
+    records: list[dict], feed_ts: int, feed_version: str | None = None
+) -> bytes:
     """Encode cleaned vehicle positions as a GTFS-RT VehiclePositions feed.
 
     Re-publishes the upstream positions enriched with this project's corrected
@@ -1587,6 +1617,8 @@ def encode_vehicle_positions(records: list[dict], feed_ts: int) -> bytes:
         entity.id = r["vehicle_id"]
         vp = entity.vehicle
         vp.vehicle.id = r["vehicle_id"]
+        if r.get("label"):
+            vp.vehicle.label = r["label"]
         # A vehicle that lost its trip instance to another (see
         # trip_instance_winners) keeps its position but claims no trip: two
         # vehicles on one run is the same error here as in TripUpdates, and the
@@ -1601,6 +1633,8 @@ def encode_vehicle_positions(records: list[dict], feed_ts: int) -> bytes:
                 vp.trip.start_date = r["start_date"]
             if r.get("start_time"):
                 vp.trip.start_time = r["start_time"]
+            if r.get("direction_id") is not None:
+                vp.trip.direction_id = int(r["direction_id"])
         vp.position.latitude = r["lat"]
         vp.position.longitude = r["lon"]
         if r.get("bearing") is not None:
@@ -1617,7 +1651,7 @@ def encode_vehicle_positions(records: list[dict], feed_ts: int) -> bytes:
         # per-vehicle when the source reported one (see run_inference), falling
         # back to the batch feed_ts only when it didn't.
         vp.timestamp = r.get("vehicle_ts", feed_ts)
-    return feed.SerializeToString()
+    return _serialize_feed(feed, feed_version)
 
 
 def trip_instance_winners(records: list[dict]) -> dict[tuple, str]:
@@ -1884,6 +1918,7 @@ def run_inference(gtfs_data: dict, model_data: dict, trackers: dict,
         gps_speed     = float(pos.speed)   if pos.HasField("speed")   else None
         route_id      = str(trp.route_id) if trp else None
         vid           = v.vehicle.id if v.HasField("vehicle") else entity.id
+        label         = (v.vehicle.license_plate or v.vehicle.label or None) if v.HasField("vehicle") else None
 
         if not route_id or not lat or not lon:
             continue
@@ -1966,6 +2001,8 @@ def run_inference(gtfs_data: dict, model_data: dict, trackers: dict,
                 **claim,
                 "start_time": start_time,
                 "route_id":   route_id,
+                "label":      label,
+                "direction_id": gtfs_data["trip_index"][trip_id].get("direction_id"),
                 "lat":        float(lat),
                 "lon":        float(lon),
                 "bearing":    bearing,
@@ -1994,6 +2031,7 @@ def run_inference(gtfs_data: dict, model_data: dict, trackers: dict,
             "start_date":   start_date,
             "start_time":   start_time,
             "direction_id": gtfs_data["trip_index"][trip_id].get("direction_id"),
+            "label":        label,
             "horizon_end":  stop_after_horizon(trip_id, v_dist, gtfs_data),
             "trip_ts":      vehicle_ts if vehicle_ts is not None else feed_ts,
             "dwell":        _dwell_for(dwell_table, route_type),
@@ -2070,9 +2108,11 @@ def run_inference(gtfs_data: dict, model_data: dict, trackers: dict,
     tu_bytes = encode_trip_updates(
         dedupe_trip_instances(updates, winners), feed_ts,
         model_data.get("uncertainty_by_horizon"),
+        feed_version=gtfs_data.get("feed_version"),
     )
     if with_vehicle_positions:
         for r in vp_records:
             r["claims_trip"] = winners.get((r["trip_id"], r["start_date"])) == r["vehicle_id"]
-        return tu_bytes, encode_vehicle_positions(vp_records, feed_ts)
+        return tu_bytes, encode_vehicle_positions(
+            vp_records, feed_ts, feed_version=gtfs_data.get("feed_version"))
     return tu_bytes

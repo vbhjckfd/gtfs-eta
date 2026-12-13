@@ -305,6 +305,7 @@ def build_gtfs_worker_data(gtfs, existing_priors: dict | None = None) -> dict:
         "route_hour_priors": priors_raw,                  # route+hour speed/dwell priors
         "route_types": route_types,                       # route_id → GTFS route_type int
         "feed_timezone": str(gtfs.feed_tz),               # for local-time schedule lookups
+        "feed_version": gtfs.feed_version,                # feed_info.txt, echoed in RT headers
         # calendar.txt / calendar_dates.txt, as plain string-keyed rows — lets
         # infer_trip() restrict same-shape weekday/weekend trip variants (e.g.
         # route 105) to the ones actually running today, instead of matching

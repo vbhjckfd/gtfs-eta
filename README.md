@@ -82,6 +82,8 @@ One `TripUpdate` per vehicle that is matched to a trip and on its route. It carr
 | `trip.start_date` / `start_time` | Binds the update to one *run* of the trip. `trip_id` alone cannot: a loop route repeats through the day, and an after-midnight trip belongs to the previous service day. |
 | `trip.direction_id` | From `trips.txt`. |
 | `vehicle.id` | The operator's vehicle ID, the same one VehiclePositions carries. |
+| `vehicle.label` | Fleet number painted on the vehicle (upstream sends it as `license_plate`). Same in VehiclePositions. |
+| `header.feed_version` | `feed_info.txt` `feed_version` of the static feed the data was built against (both feeds). Field 4, newer than most bindings: read it as an unknown field if yours lack it. |
 | `timestamp` | Time of the **vehicle fix** the prediction was computed from. The header timestamp is the *publish* time and is always fresh, so this is the only thing that separates a prediction made from a 2 s-old position from one made from a 170 s-old one. Positions older than 180 s are dropped. |
 | `stop_time_update[].stop_id`, `stop_sequence` | GTFS `stop_id`, not the sign number. |
 | `arrival.time` | Predicted arrival, POSIX seconds. |
@@ -99,6 +101,7 @@ This feed re-emits the upstream positions, enriched by the same inference pass:
 - A **corrected trip match**, which is often better than the operator's reported `trip_id`. Each trip instance goes to exactly one vehicle, with `start_date` and `start_time`. It is the same match TripUpdates names, so the two feeds agree.
 - The next stop, and `current_status` (`STOPPED_AT` / `IN_TRANSIT_TO`).
 - `congestion_level`, derived from the observed speed against the historical speed for that route and hour.
+- `vehicle.label` (fleet number) and `trip.direction_id`, as in TripUpdates.
 
 ### Freshness and status
 

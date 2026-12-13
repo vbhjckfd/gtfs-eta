@@ -27,8 +27,8 @@ DATA_DIR = Path(__file__).parent.parent / "data" / "gtfs_static"
 CACHE_FILE = DATA_DIR / "_cache.pkl"
 # Bump whenever _parse's derived output changes, so an on-disk cache built by
 # older code is rebuilt instead of silently served (1: shape loop cleaning;
-# 2: order-tolerant stop placement).
-_CACHE_VERSION = 2
+# 2: order-tolerant stop placement; 3: feed_version).
+_CACHE_VERSION = 3
 GTFS_STATIC_URL = os.environ.get(
     "GTFS_STATIC_URL", "https://track.ua-gis.com/gtfs/lviv/static.zip"
 )
@@ -78,6 +78,7 @@ class GTFSStatic:
         self._trip_index: dict[str, TripInfo] = {}
         self._route_trips: dict[str, list[str]] = {}   # route_id → [trip_id]
         self.feed_tz: ZoneInfo = ZoneInfo("Europe/Kyiv")  # overwritten during parse
+        self.feed_version: str | None = None  # feed_info.txt, when published
         self._data_dir: Path = DATA_DIR  # overridden by load_from_bytes() for an isolated parse
 
     # ------------------------------------------------------------------
@@ -186,6 +187,11 @@ class GTFSStatic:
                     self.feed_tz = ZoneInfo(tz_name)
                 except Exception:
                     pass
+        info_path = self._data_dir / "feed_info.txt"
+        if info_path.exists():
+            info = pd.read_csv(info_path, dtype=str, keep_default_na=False)
+            if "feed_version" in info.columns and len(info) > 0:
+                self.feed_version = info["feed_version"].iloc[0].strip() or None
         stops_raw = pd.read_csv(self._data_dir / "stops.txt", dtype=str)
         self._stop_times = pd.read_csv(self._data_dir / "stop_times.txt", dtype=str)
         shapes_raw = pd.read_csv(self._data_dir / "shapes.txt", dtype=str)
@@ -565,6 +571,7 @@ class GTFSStatic:
                     "trip_index": self._trip_index,
                     "route_trips": self._route_trips,
                     "feed_tz": self.feed_tz,
+                    "feed_version": self.feed_version,
                 },
                 f,
             )
@@ -590,6 +597,7 @@ class GTFSStatic:
         self._trip_index = d["trip_index"]
         self._route_trips = d["route_trips"]
         self.feed_tz = d.get("feed_tz", ZoneInfo("Europe/Kyiv"))
+        self.feed_version = d.get("feed_version")
         self._active_services_cache = {}
         return True
 
