@@ -16,6 +16,12 @@ import time
 import pytest
 from google.transit import gtfs_realtime_pb2
 
+from src.inference import (
+    _MOVING_SPEED_MPS,
+    STALE_VEHICLE_MAX_AGE_SEC,
+    staleness_reference,
+)
+
 # Lviv trip IDs are always three underscore-separated groups of digits,
 # e.g. "29734_3_1".  Any other format means our inference produced garbage.
 _LVIV_TRIP_ID_RE = re.compile(r"^\d+_\d+_\d+$")
@@ -257,7 +263,12 @@ def test_predicted_routes_are_currently_active(worker_feed, vehicle_positions_fe
 
 
 def test_vehicle_coverage(worker_feed, vehicle_positions_feed):
-    """We should predict ETAs for the majority of vehicles that report a trip_id.
+    """We should predict ETAs for the majority of vehicles that are in service.
+
+    Joined on vehicle id, not trip_id: the matcher deliberately corrects
+    upstream's trip labels, so a served vehicle often carries another trip here.
+    Parked vehicles and dead GPS units stay in the upstream feed and rightly get
+    no ETA, so only moving vehicles with a fresh fix count.
 
     Only asserted during working hours: as service winds down overnight, few
     vehicles run and matching is sparse, so coverage legitimately drops below
@@ -269,19 +280,24 @@ def test_vehicle_coverage(worker_feed, vehicle_positions_feed):
             f"outside working hours (UTC hour {time.gmtime().tm_hour} not in "
             f"{WORKING_HOURS_UTC}) — sparse coverage is expected, not a failure"
         )
-    # Vehicles with a blank trip_id cannot be matched; exclude them.
-    vp_trips = {
-        str(e.vehicle.trip.trip_id)
+    stale_ref, _skew = staleness_reference(
+        vehicle_positions_feed, vehicle_positions_feed.header.timestamp
+    )
+    in_service = {
+        e.vehicle.vehicle.id
         for e in vehicle_positions_feed.entity
-        if e.HasField("vehicle") and e.vehicle.trip.trip_id
+        if e.HasField("vehicle")
+        and e.vehicle.trip.route_id
+        and e.vehicle.position.speed > _MOVING_SPEED_MPS
+        and stale_ref - e.vehicle.timestamp <= STALE_VEHICLE_MAX_AGE_SEC
     }
-    our_trips = {e.trip_update.trip.trip_id for e in worker_feed.entity}
-    if not vp_trips:
-        pytest.skip("vehicle positions feed has no vehicles with trip_ids")
-    covered = len(vp_trips & our_trips) / len(vp_trips)
+    served = {e.trip_update.vehicle.id for e in worker_feed.entity}
+    if not in_service:
+        pytest.skip("vehicle positions feed has no moving vehicles with a fresh fix")
+    covered = len(in_service & served) / len(in_service)
     assert covered >= 0.50, (
-        f"only {covered:.0%} of active vehicles have ETA predictions "
-        f"({len(vp_trips & our_trips)}/{len(vp_trips)})"
+        f"only {covered:.0%} of moving vehicles have ETA predictions "
+        f"({len(in_service & served)}/{len(in_service)})"
     )
 
 
