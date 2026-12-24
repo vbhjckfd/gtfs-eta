@@ -252,15 +252,12 @@ def _render_comment(report: dict, diagnosis: dict | None = None) -> str:
     rc = report.get("relaxed_coverage") or {}
     if rc.get("coverage_frac") is not None:
         # Existence-based upper bound: did the physical stop get any ETA from this
-        # vehicle near the crossing, regardless of trip label? The gap vs strict
-        # coverage is benign live/batch trip-label disagreement (issue #3: 100%
-        # same shape+direction), not a serving gap. No MAE — strict trip_id stays
-        # authoritative for error (a loose join mis-binds repeated crossings).
+        # vehicle near the crossing? The gap vs headline coverage is arrivals
+        # whose only predictions the scorer filtered out.
         L.append(
-            f"- _Physical-stop coverage (existence, trip-label-agnostic): "
-            f"**{rc.get('coverage_frac', 0):.0%}** vs strict "
-            f"**{report.get('coverage_frac', 0):.0%}** — the gap is benign live/batch "
-            f"trip-label disagreement, not a serving gap._"
+            f"- _Physical-stop coverage (any ETA within an hour of the arrival): "
+            f"**{rc.get('coverage_frac', 0):.0%}** vs scored "
+            f"**{report.get('coverage_frac', 0):.0%}**._"
         )
     L.append("")
 

@@ -10,14 +10,14 @@ the live ETAs really were — the number offline training MAE can't tell us.
 Pipeline:
     predictions/  ──parse──▶  one row per (feed_ts, vehicle, trip, stop, predicted_arrival)
     raw/          ──infer_trips──▶ build_labels ──▶ one actual_arrival per (vehicle, trip, stop)
-    join on (vehicle_id, trip_id, stop_id, stop_sequence)
+    join on (vehicle_id, stop_id), earliest arrival not behind the prediction
     ▶ error_sec = predicted_arrival − actual_arrival   (signed; +ve = predicted late)
     ▶ lead_sec  = predicted_arrival − feed_ts          (the horizon the rider saw)
 
-Each (vehicle, trip, stop) has one actual but many predictions (one per 5-min
-snapshot, at decreasing lead times) — exactly what horizon-stratified error
-needs.  The join key is unambiguous because the encoder stamps vehicle.id on
-every TripUpdate (src/inference.py, encode_trip_updates).
+Each arrival has many predictions (one per 5-min snapshot, at decreasing lead
+times) — exactly what horizon-stratified error needs.  The trip_id is not part
+of the key: live serving and infer_trips match trips differently, so the same
+physical run often carries two labels (see JOIN_KEYS).
 """
 
 from __future__ import annotations
@@ -70,6 +70,15 @@ MAX_PLAUSIBLE_ERROR_SEC = 3600
 # optimistic bias. The tolerance allows for snapshot granularity: a crossing
 # detected a few seconds before the snapshot that still listed the stop ahead.
 PAST_CROSSING_TOLERANCE_SEC = 60
+
+# What identifies an arrival on both sides of the join. Not trip_id or
+# stop_sequence: live serving matches trips by schedule time since 2026-11-03,
+# infer_trips by geometry, and joining on their labels left ~28% of predictions
+# unscored -- the worst ones (2026-12-23: MAE 170s, vs 87s for those scored).
+# A vehicle passes one stop many times a day; join_predictions_actuals picks the
+# crossing. Checked against raw GPS on 2026-12-23: ~0.5% of the added pairs skip
+# an earlier visit to the stop (0.2% under the old key).
+JOIN_KEYS = ["vehicle_id", "stop_id"]
 
 # A prediction is only scored if it was generated while its matched trip_id
 # could plausibly have been running — this many seconds either side of that
@@ -190,8 +199,8 @@ def load_actuals(date_str: str, gtfs, client=None, max_workers: int = 12) -> pd.
     """Actual arrival time per (vehicle_id, trip_id, stop_id, stop_sequence).
 
     Reuses the exact trip-inference + stop-crossing logic the training pipeline
-    uses, so the inferred trip_id here matches the one the live feed predicted
-    against (both come from src.trip_inference).
+    uses. The trip_id is infer_trips' own and may differ from the one the live
+    feed served the same run under.
     """
     client = client or _make_client()
     keys = list_snapshot_keys(date_str=date_str)
@@ -265,15 +274,10 @@ def join_predictions_actuals(
     if predictions.empty or actuals.empty:
         return pd.DataFrame()
 
-    keys = ["vehicle_id", "trip_id", "stop_id", "stop_sequence"]
-    # A key can carry one crossing per run: labeling splits a vehicle's
-    # back-to-back runs under the same trip_id (src/labeling.py _split_runs).
-    actual_runs = actuals.drop_duplicates(subset=keys + ["actual_arrival_ts"])[
-        keys + ["actual_arrival_ts"]
-    ]
+    actual_runs = actuals[JOIN_KEYS + ["actual_arrival_ts"]].drop_duplicates()
 
     joined = predictions.reset_index(drop=True).rename_axis("_pred").reset_index()
-    joined = joined.merge(actual_runs, on=keys, how="inner")
+    joined = joined.merge(actual_runs, on=JOIN_KEYS, how="inner")
     if joined.empty:
         return joined.drop(columns="_pred")
     # Pair each prediction with its own run's crossing: the earliest one not
@@ -351,23 +355,15 @@ def join_predictions_actuals(
 
 
 def physical_stop_coverage(predictions: pd.DataFrame, actuals: pd.DataFrame) -> dict:
-    """Existence-based coverage upper bound, robust to trip-label disagreement.
+    """Existence-based coverage upper bound.
 
-    The strict coverage above keys on ``trip_id`` + ``stop_sequence``, both of
-    which are trip-relative. The live per-snapshot trip inference and the batch
-    ``infer_trips`` labeling are different algorithms that routinely disagree on
-    which ``trip_id`` instance a run is — but the issue #3 probe showed that
-    disagreement is **100% the same shape and direction** (23,199/23,234 on
-    2026-06-22): the same physical run under a different label, so the rider's ETA
-    was correct. Strict coverage therefore *understates* what riders actually saw.
+    The headline coverage counts arrivals that a scored prediction was paired
+    with, so it drops those whose only predictions were filtered out.
 
     This counts an arrival covered if the same vehicle had **any** prediction for
     that physical ``stop_id`` within ``MAX_PLAUSIBLE_ERROR_SEC`` of the crossing —
-    existence only, never error pairing. Existence is robust to the relabeling;
-    error pairing is *not* (a loose nearest-time join mis-binds a vehicle's
-    repeated daily crossings of the same stop and inflates MAE — which is why no
-    MAE is computed here, and the strict trip_id join stays authoritative for it).
-    Same denominator as strict coverage, so the two are directly comparable.
+    existence only, never error pairing: nearest-to-predicted would pick whichever
+    crossing flatters the prediction.
     """
     if predictions.empty or actuals.empty:
         return {"coverage_frac": None}
@@ -424,8 +420,7 @@ def score_report(
     """Aggregate residuals into the structured quality report."""
     if joined.empty:
         out = {"date": date_str, "status": "no_matches", "overall": None}
-        # The strict trip_id join can find nothing while the physical stop did get
-        # an ETA (a day where the live trip labels diverge wholesale from batch).
+        # Every pairing can be filtered out while the stops did get ETAs.
         # Surface that rather than reporting a bare no_matches.
         if predictions is not None and not predictions.empty and not actuals.empty:
             rc = physical_stop_coverage(predictions, actuals)
@@ -434,9 +429,7 @@ def score_report(
         return out
 
     # Coverage: of the actual arrivals observed, how many got *any* prediction.
-    # actual_arrival_ts is part of the key: one (vehicle, trip, stop, seq) can
-    # recur once per run (see join_predictions_actuals).
-    cov_cols = ["vehicle_id", "trip_id", "stop_id", "stop_sequence", "actual_arrival_ts"]
+    cov_cols = JOIN_KEYS + ["actual_arrival_ts"]
     pred_keys = set(map(tuple, joined[cov_cols].values))
     actual_keys = set(map(tuple, actuals[cov_cols].values))
     coverage = len(pred_keys & actual_keys) / len(actual_keys) if actual_keys else 0.0
@@ -502,10 +495,7 @@ def score_report(
             actuals, pred_keys, predictions=predictions, feed_tz=feed_tz
         ),
     }
-    # Diagnostic-only: existence-based coverage upper bound (physical_stop_coverage),
-    # robust to the benign live/batch trip-label disagreement that strict coverage
-    # counts as uncovered. Coverage only — strict trip_id stays authoritative for
-    # error metrics (a loose join mis-binds and inflates MAE).
+    # Diagnostic-only: existence-based coverage upper bound (physical_stop_coverage).
     if predictions is not None and not predictions.empty:
         rep["relaxed_coverage"] = physical_stop_coverage(predictions, actuals)
     return rep
@@ -526,19 +516,16 @@ def _coverage_gap_breakdown(
 
       vehicle_absent — the vehicle never appeared in the served feed that day
                        (off-route suppressed throughout, or absent upstream).
-      trip_mismatch  — the vehicle was served, but never under this trip_id: the
-                       live trip-inference matched it to a different trip than the
-                       actuals labeling did (the matching disagreement behind the
-                       worst-route MAE and the loop-route coverage holes).
+      trip_mismatch  — no scored prediction for the stop, and the vehicle was
+                       never served under this trip_id: live trip-inference matched
+                       it to a different trip than the actuals labeling did.
       stop_missing   — the (vehicle, trip) was served, but not this stop: the stop
                        sat beyond the served horizon (max_stops_ahead) or had
                        already been passed when the vehicle entered the feed.
     """
     tz = feed_tz or timezone.utc
-    # Same key as score_report's pred_keys: actual_arrival_ts included, since a
-    # (vehicle, trip, stop, seq) recurs once per run.
-    key_cols = ["vehicle_id", "trip_id", "stop_id", "stop_sequence", "actual_arrival_ts"]
-    df = actuals[key_cols + ["route_id"]].copy()
+    key_cols = JOIN_KEYS + ["actual_arrival_ts"]  # same key as score_report's pred_keys
+    df = actuals.drop_duplicates(key_cols)[key_cols + ["trip_id", "route_id"]].copy()
     df["covered"] = [tuple(row) in pred_keys for row in df[key_cols].values]
     df["hour"] = (
         pd.to_datetime(df["actual_arrival_ts"], unit="s", utc=True)

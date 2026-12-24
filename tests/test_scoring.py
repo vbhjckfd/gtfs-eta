@@ -176,6 +176,24 @@ def test_join_pairs_each_run_with_its_own_crossing():
     assert report["coverage_frac"] == 1.0
 
 
+def test_join_scores_arrival_labeled_with_another_trip():
+    # Live and batch put the same physical run under different trip_ids. The
+    # rider still got an ETA for this vehicle at this stop, so it is scored.
+    preds = _predictions_df([
+        {"feed_ts": 1_000, "vehicle_id": "v1", "trip_id": "live", "route_id": "1",
+         "stop_id": "1", "stop_sequence": 5, "stops_ahead": 1, "predicted_arrival": 1_130},
+    ])
+    actuals = pd.DataFrame([
+        {"vehicle_id": "v1", "trip_id": "batch", "route_id": "1", "stop_id": "1",
+         "stop_sequence": 5, "actual_arrival_ts": 1_100},
+    ])
+    joined = scoring.join_predictions_actuals(preds, actuals)
+    assert joined["error_sec"].tolist() == [30]
+
+    report = scoring.score_report(joined, actuals, "2026-12-23", predictions=preds)
+    assert report["coverage_frac"] == 1.0
+
+
 def test_score_report_metrics_and_coverage():
     # Two stops actually arrived; only one was predicted → coverage 0.5.
     preds = _predictions_df([
@@ -204,12 +222,12 @@ def test_score_report_empty_join():
 
 def test_coverage_gap_cause_tagging():
     # Served feed: v1 predicts its trip t1; v2 is served but only under t2-alt
-    # (a trip-inference disagreement); v3 never appears in the feed at all.
+    # (a trip-inference disagreement) and never for stop 200; v3 never appears in the feed at all.
     preds = _predictions_df([
         {"feed_ts": 1000, "vehicle_id": "v1", "trip_id": "t1", "route_id": "32",
          "stop_id": "100", "stop_sequence": 5, "stops_ahead": 1, "predicted_arrival": 1130},
         {"feed_ts": 1000, "vehicle_id": "v2", "trip_id": "t2-alt", "route_id": "32",
-         "stop_id": "200", "stop_sequence": 5, "stops_ahead": 1, "predicted_arrival": 1130},
+         "stop_id": "199", "stop_sequence": 5, "stops_ahead": 1, "predicted_arrival": 1130},
     ])
     actuals = pd.DataFrame([
         # covered
@@ -254,29 +272,25 @@ def test_coverage_gap_no_causes_without_predictions():
                for g in report["coverage_gap"]["by_route"].values())
 
 
-def test_physical_stop_coverage_credits_trip_label_mismatch():
-    # Live served the physical stop under trip "t1-run2" sequence 5; batch labeled
-    # the same arrival as trip "t1" sequence 12. Strict coverage misses it (trip_id
-    # AND stop_sequence differ); existence-based physical-stop coverage credits it.
+def test_physical_stop_coverage_survives_an_empty_join():
+    # The only prediction is filtered out (its lead is not positive), but the
+    # stop did get an ETA — the report must not be a bare no_matches.
     preds = _predictions_df([
-        {"feed_ts": 1000, "vehicle_id": "v1", "trip_id": "t1-run2", "route_id": "32",
-         "stop_id": "100", "stop_sequence": 5, "stops_ahead": 1, "predicted_arrival": 1130},
+        {"feed_ts": 1000, "vehicle_id": "v1", "trip_id": "t1", "route_id": "32",
+         "stop_id": "100", "stop_sequence": 5, "stops_ahead": 1, "predicted_arrival": 1000},
     ])
     actuals = pd.DataFrame([
         {"vehicle_id": "v1", "trip_id": "t1", "route_id": "32", "stop_id": "100",
-         "stop_sequence": 12, "actual_arrival_ts": 1100},
+         "stop_sequence": 5, "actual_arrival_ts": 1100},
     ])
-    assert scoring.join_predictions_actuals(preds, actuals).empty  # strict misses
+    joined = scoring.join_predictions_actuals(preds, actuals)
+    assert joined.empty
 
-    rc = scoring.physical_stop_coverage(preds, actuals)
-    assert rc == {"coverage_frac": 1.0, "n_covered": 1, "n_actual": 1}
-
-    report = scoring.score_report(
-        scoring.join_predictions_actuals(preds, actuals), actuals,
-        "2026-06-15", predictions=preds,
-    )
-    assert report["status"] == "no_matches"               # strict found nothing
-    assert report["relaxed_coverage"]["coverage_frac"] == 1.0  # but the stop got an ETA
+    report = scoring.score_report(joined, actuals, "2026-06-15", predictions=preds)
+    assert report["status"] == "no_matches"
+    assert report["relaxed_coverage"] == {
+        "coverage_frac": 1.0, "n_covered": 1, "n_actual": 1,
+    }
 
 
 def test_physical_stop_coverage_excludes_out_of_window_predictions():
