@@ -105,7 +105,7 @@ for e in feed.entity[:3]:
 
 ### Свіжість і стан
 
-- `GET https://gtfs-eta.vbhjckfd.workers.dev/health` повертає JSON із HTTP **200**, коли фід свіжий. Він повертає **503**, якщо фіду понад 180 с, або якщо в години руху немає прогнозів для центральної зупинки (табличка 60, `stop_id` 4577).
+- `GET https://gtfs-eta.vbhjckfd.workers.dev/health` повертає JSON із HTTP **200**, коли фід свіжий. Він повертає **503**, якщо фіду понад 180 с, якщо GPS зник у всього парку (`"status":"gps_lost"`, 80% або більше машин без свіжої позиції), або якщо в години руху немає прогнозів для центральної зупинки (табличка 60, `stop_id` 4577).
 
   ```json
   {"status":"ok","age_sec":4,"entities":544,"stop_code":60,"arrivals":34,
@@ -113,7 +113,7 @@ for e in feed.entity[:3]:
    "worker_commit":"a083227","feed_commit":"a083227"}
   ```
 
-- `https://eta.lad.lviv.ua/feed/status.json` — маленький супровідний файл, що оновлюється щонайбільше раз на хвилину, а якщо публікацію заблоковано — одразу. Це дешева перевірка свіжості без розбору protobuf: `feed_timestamp`, `entities`, `vehicles_in`, `vehicles_stale`, `feed_skew_sec`, `published`, `commit`.
+- `https://eta.lad.lviv.ua/feed/status.json` — маленький супровідний файл, що оновлюється щонайбільше раз на хвилину, а якщо публікацію заблоковано чи GPS зник або відновився — одразу. Це дешева перевірка свіжості без розбору protobuf: `feed_timestamp`, `entities`, `vehicles_in`, `vehicles_stale`, `feed_skew_sec`, `gps_lost`, `published`, `commit`.
 
 ### Умови
 

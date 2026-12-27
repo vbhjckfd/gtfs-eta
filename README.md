@@ -105,7 +105,7 @@ This feed re-emits the upstream positions, enriched by the same inference pass:
 
 ### Freshness and status
 
-- `GET https://gtfs-eta.vbhjckfd.workers.dev/health` returns JSON with HTTP **200** when the feed is fresh. It returns **503** if the feed is older than 180 s, or if no arrivals are predicted during service hours at a central stop (sign 60, `stop_id` 4577).
+- `GET https://gtfs-eta.vbhjckfd.workers.dev/health` returns JSON with HTTP **200** when the feed is fresh. It returns **503** if the feed is older than 180 s, or if GPS is lost across the fleet (`"status":"gps_lost"`, 80% or more of the vehicles without a fresh position), or if no arrivals are predicted during service hours at a central stop (sign 60, `stop_id` 4577).
 
   ```json
   {"status":"ok","age_sec":4,"entities":544,"stop_code":60,"arrivals":34,
@@ -113,7 +113,7 @@ This feed re-emits the upstream positions, enriched by the same inference pass:
    "worker_commit":"a083227","feed_commit":"a083227"}
   ```
 
-- `https://eta.lad.lviv.ua/feed/status.json` is a tiny sidecar rewritten at most once a minute, and at once when a push is blocked. It is a cheap freshness check that needs no protobuf parsing: `feed_timestamp`, `entities`, `vehicles_in`, `vehicles_stale`, `feed_skew_sec`, `published`, `commit`.
+- `https://eta.lad.lviv.ua/feed/status.json` is a tiny sidecar rewritten at most once a minute, and at once when a push is blocked or GPS is lost or restored. It is a cheap freshness check that needs no protobuf parsing: `feed_timestamp`, `entities`, `vehicles_in`, `vehicles_stale`, `feed_skew_sec`, `gps_lost`, `published`, `commit`.
 
 ### Terms
 

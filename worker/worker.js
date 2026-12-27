@@ -517,6 +517,7 @@ async function handleHealth(env) {
     vehicles_in: numMeta(obj, "vehicles_in"),
     vehicles_stale: numMeta(obj, "vehicles_stale"),
     feed_skew_sec: numMeta(obj, "feed_skew_sec"),
+    gps_lost: numMeta(obj, "gps_lost") === 1,
   };
 
   let stats = stampedFeedStats(obj);
@@ -544,20 +545,30 @@ async function handleHealth(env) {
     }, 503);
   }
 
+  // The fleet stopped sending fresh positions (jamming in an air-raid alert, an
+  // operator outage). Its own status, so consumers can tell riders why, and an
+  // alert doesn't send anyone reading this project's code. Decided by the push
+  // daemon (push_feed._gps_lost).
+  if (upstream.gps_lost) {
+    return jsonResponse({
+      status: "gps_lost",
+      feed_timestamp: timestamp,
+      age_sec: age,
+      entities,
+      arrivals,
+      ...upstream,
+      detail: `${upstream.vehicles_stale}/${upstream.vehicles_in} vehicles have no ` +
+        `fresh GPS position; inference is healthy`,
+      ...versions,
+    }, 503);
+  }
+
   // During working hours the busiest stop must have predicted arrivals;
   // outside them, 0 arrivals is expected (transit isn't running).
   const hour = new Date(now * 1000).getUTCHours();
   const workingHours = hour >= WORKING_HOURS_UTC_START && hour < WORKING_HOURS_UTC_END;
 
   if (workingHours && arrivals === 0) {
-    // An empty feed has two very different causes and one symptom. When the
-    // daemon reports that it dropped (nearly) every upstream vehicle as stale,
-    // the fault is upstream and inference is fine — say so, so an alert doesn't
-    // send anyone reading this project's code.
-    const upstreamStale =
-      upstream.vehicles_in !== null &&
-      upstream.vehicles_in > 0 &&
-      upstream.vehicles_stale >= upstream.vehicles_in;
     return jsonResponse({
       status: "degraded",
       feed_timestamp: timestamp,
@@ -567,13 +578,7 @@ async function handleHealth(env) {
       stop_id: HEALTH_CHECK_STOP_ID,
       arrivals: 0,
       ...upstream,
-      detail: upstreamStale
-        ? `no predicted arrivals for stop 60 during working hours — upstream ` +
-          `positions all stale (${upstream.vehicles_stale}/${upstream.vehicles_in} ` +
-          `vehicles dropped, feed clock skew ${upstream.feed_skew_sec}s); ` +
-          `inference is healthy`
-        : "no predicted arrivals for stop 60 during working hours — " +
-          "inference may be stalled",
+      detail: "no predicted arrivals for stop 60 during working hours — inference may be stalled",
       ...versions,
     }, 503);
   }

@@ -169,6 +169,14 @@ LIVE_STATE_MAX_AGE_SEC = 3 * 3600
 COLLAPSE_MIN_PREV_ENTITIES = 20  # below this the ratio is noise (night service)
 COLLAPSE_RATIO = 0.3
 
+# GPS loss: most of the fleet stops sending fresh fixes at once, typically
+# jamming during an air-raid alert. Over 2026-12-22..27 the stale share stayed
+# under 25% in ordinary service and was 89-100% in outages. The previous blob is
+# then built on frozen positions, so the collapse guard steps aside and consumers
+# fall back to the timetable.
+GPS_LOST_STALE_RATIO = 0.8
+GPS_LOST_MIN_VEHICLES = 20  # below this the ratio is noise (night service)
+
 # The stop /health checks for predicted arrivals (stop code 60, the busiest in
 # Lviv). Must match HEALTH_CHECK_STOP_ID in worker/worker.js; the worker only
 # trusts the stamped count when the stamped id matches its own.
@@ -187,12 +195,12 @@ COLLAPSE_SEED_MAX_AGE_SEC = 900
 # ~5.5 min and a None baseline publishes anything (see _should_publish).
 _last_published_entities: int | None = None
 
-# status.json is diagnostic (nothing reads it back; /health uses the feed's own
-# metadata), yet was one of three R2 writes per push. Rewrite it at most this
-# often, except when `published` flips, so a blocked pass shows at once.
+# status.json is small (timetable-api reads `gps_lost` from it; /health uses the
+# feed's own metadata), yet was one of three R2 writes per push. Rewrite it at most this
+# often, except when `published` or `gps_lost` flips, so a blocked pass shows at once.
 STATUS_EVERY_SEC = 60
-# (monotonic time, published) of the last status.json actually written.
-_last_status: tuple[float, bool] | None = None
+# (monotonic time, (published, gps_lost)) of the last status.json actually written.
+_last_status: tuple[float, tuple[bool, bool]] | None = None
 
 def _git_commit() -> str:
     """Short commit of the inference code producing this feed.
@@ -367,6 +375,12 @@ def _should_publish(prev_entities: int | None, new_entities: int) -> bool:
     return new_entities >= prev_entities * COLLAPSE_RATIO
 
 
+def _gps_lost(vehicles_in: int, vehicles_stale: int) -> bool:
+    """Whether the fleet as a whole has stopped reporting fresh positions."""
+    return (vehicles_in >= GPS_LOST_MIN_VEHICLES
+            and vehicles_stale >= vehicles_in * GPS_LOST_STALE_RATIO)
+
+
 def _load_prev_entities(client) -> int | None:
     """Seed the collapse guard with the entity count of the feed being served.
 
@@ -432,7 +446,8 @@ def _put_status(client, payload: dict) -> None:
     """
     global _last_status
     now = time.monotonic()
-    if (_last_status is not None and _last_status[1] == payload["published"]
+    state = (payload["published"], payload["gps_lost"])
+    if (_last_status is not None and _last_status[1] == state
             and now - _last_status[0] < STATUS_EVERY_SEC):
         return
     try:
@@ -443,7 +458,7 @@ def _put_status(client, payload: dict) -> None:
             ContentType="application/json",
             CacheControl=FEED_CACHE_CONTROL,
         )
-        _last_status = (now, payload["published"])
+        _last_status = (now, state)
     except Exception as exc:  # noqa: BLE001 — diagnostics must not break the push
         print(f"[warn] status.json write failed: {exc!r}", flush=True)
 
@@ -582,8 +597,10 @@ def _push_once(client, gtfs_data: dict, model_data: dict, trackers: dict, live=N
         "vehicles_stale": int(stats.get("vehicles_stale", 0)),
         "feed_skew_sec": int(stats.get("feed_skew_sec", 0)),
     }
+    gps_lost = _gps_lost(upstream["vehicles_in"], upstream["vehicles_stale"])
+    upstream["gps_lost"] = gps_lost
 
-    if not _should_publish(_last_published_entities, entities):
+    if not gps_lost and not _should_publish(_last_published_entities, entities):
         msg = (
             f"feed collapsed to {entities} trips from {_last_published_entities} "
             f"({upstream['vehicles_stale']}/{upstream['vehicles_in']} vehicles "
@@ -626,6 +643,7 @@ def _push_once(client, gtfs_data: dict, model_data: dict, trackers: dict, live=N
             "vehicles_in": str(stats.get("vehicles_in", 0)),
             "vehicles_stale": str(stats.get("vehicles_stale", 0)),
             "feed_skew_sec": str(stats.get("feed_skew_sec", 0)),
+            "gps_lost": str(int(gps_lost)),
         },
     )
     # Cleaned VehiclePositions feed (corrected trip match, next stop, congestion)

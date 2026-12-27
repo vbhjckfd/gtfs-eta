@@ -132,7 +132,7 @@ def test_collapsed_pass_keeps_the_previous_blob(monkeypatch):
     _run_push(monkeypatch, client, 500)
 
     collapsed = _FakeClient()
-    _run_push(monkeypatch, collapsed, 5, {"vehicles_in": 300, "vehicles_stale": 300})
+    _run_push(monkeypatch, collapsed, 5, {"vehicles_in": 300, "vehicles_stale": 2})
 
     # Neither feed was overwritten — consumers keep the last good blob.
     assert push_feed.FEED_KEY not in collapsed.keys()
@@ -149,7 +149,7 @@ def test_collapsed_pass_reports_a_warning(monkeypatch):
     events = []
     monkeypatch.setattr(push_feed, "_report", lambda level, attrs: events.append((level, attrs)))
     _run_push(monkeypatch, _FakeClient(), 500)
-    _run_push(monkeypatch, _FakeClient(), 5, {"vehicles_in": 300, "vehicles_stale": 300})
+    _run_push(monkeypatch, _FakeClient(), 5, {"vehicles_in": 300, "vehicles_stale": 2})
     assert [(lvl, a["errorClass"]) for lvl, a in events] == [("warning", "FeedCollapse")]
     assert "collapsed" in events[0][1]["message"]
 
@@ -300,6 +300,35 @@ def test_seeded_baseline_blocks_an_empty_first_push(monkeypatch):
     status = json.loads(restarted.body(push_feed.STATUS_KEY))
     assert status["published"] is False
     assert "collapsed to 0 trips from 530" in status["detail"]
+
+
+# ── GPS loss (air-raid jamming, operator outage) ──────────────────────────────
+
+def test_gps_loss_publishes_the_collapsed_feed(monkeypatch):
+    # 2026-12-27 13:50 UTC: 369 of 414 vehicles froze at once. Holding the old
+    # blob would serve predictions made from those frozen positions.
+    _run_push(monkeypatch, _FakeClient(), 500, {"vehicles_in": 414, "vehicles_stale": 13})
+    client = _FakeClient()
+    _run_push(monkeypatch, client, 5, {"vehicles_in": 414, "vehicles_stale": 369})
+
+    feed = next(p for p in client.puts if p["Key"] == push_feed.FEED_KEY)
+    assert feed["Metadata"]["gps_lost"] == "1"
+    # Written at once, not after the once-a-minute throttle.
+    status = json.loads(client.body(push_feed.STATUS_KEY))
+    assert status["published"] is True
+    assert status["gps_lost"] is True
+
+
+@pytest.mark.parametrize("vehicles_in, vehicles_stale", [
+    (522, 115),  # worst ordinary evening share, 2026-12-24 18:30 UTC
+    (15, 15),    # a handful of parked night buses proves nothing
+    (0, 0),
+])
+def test_ordinary_staleness_is_not_gps_loss(monkeypatch, vehicles_in, vehicles_stale):
+    client = _FakeClient()
+    _run_push(monkeypatch, client, 500,
+              {"vehicles_in": vehicles_in, "vehicles_stale": vehicles_stale})
+    assert json.loads(client.body(push_feed.STATUS_KEY))["gps_lost"] is False
 
 
 # ── parallel uploads ─────────────────────────────────────────────────────────
