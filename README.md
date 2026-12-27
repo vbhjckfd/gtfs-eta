@@ -105,7 +105,7 @@ This feed re-emits the upstream positions, enriched by the same inference pass:
 
 ### Freshness and status
 
-- `GET https://gtfs-eta.vbhjckfd.workers.dev/health` returns JSON with HTTP **200** when the feed is fresh. It returns **503** if the feed is older than 180 s, or if GPS is lost across the fleet (`"status":"gps_lost"`, 80% or more of the vehicles without a fresh position), or if no arrivals are predicted during service hours at a central stop (sign 60, `stop_id` 4577).
+- `GET https://gtfs-eta.vbhjckfd.workers.dev/health` returns JSON with HTTP **200** when the feed is fresh. It returns **503** if the feed is older than 180 s, or if GPS is lost across the fleet (`"status":"gps_lost"`, 80% or more of the vehicles without a fresh position; not reported during the 00:00–05:00 curfew), or if no arrivals are predicted during service hours at a central stop (sign 60, `stop_id` 4577).
 
   ```json
   {"status":"ok","age_sec":4,"entities":544,"stop_code":60,"arrivals":34,

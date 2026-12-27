@@ -492,6 +492,14 @@ export function stampedFeedStats(obj) {
   return { timestamp, entities, arrivals };
 }
 
+/** Lviv curfew, 00:00–05:00 local time. Same hours as the site's serviceHours.js. */
+function isCurfew(nowSec) {
+  const hour = new Date(nowSec * 1000).toLocaleString("en-GB", {
+    timeZone: "Europe/Kyiv", hour: "2-digit", hourCycle: "h23",
+  });
+  return Number(hour) < 5;
+}
+
 async function handleHealth(env) {
   // worker_commit: this worker's revision (injected by `make deploy`).
   // feed_commit: revision of the push daemon that produced the feed blob
@@ -548,8 +556,8 @@ async function handleHealth(env) {
   // The fleet stopped sending fresh positions (jamming in an air-raid alert, an
   // operator outage). Its own status, so consumers can tell riders why, and an
   // alert doesn't send anyone reading this project's code. Decided by the push
-  // daemon (push_feed._gps_lost).
-  if (upstream.gps_lost) {
+  // daemon (push_feed._gps_lost). Not a fault during curfew: nothing runs then.
+  if (upstream.gps_lost && !isCurfew(now)) {
     return jsonResponse({
       status: "gps_lost",
       feed_timestamp: timestamp,
