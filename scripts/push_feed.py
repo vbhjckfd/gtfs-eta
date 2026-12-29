@@ -178,8 +178,10 @@ GPS_LOST_STALE_RATIO = 0.8
 GPS_LOST_MIN_VEHICLES = 20  # below this the ratio is noise (night service)
 
 # Air-raid state of the oblast, to tell likely jamming from an operator outage.
-# Asked only while GPS is lost and at most once per ALERT_CHECK_EVERY_SEC (the
-# API's own max-age). Context only: it never decides gps_lost or a publish.
+# Asked only while most vehicles are stale, and at most once per
+# ALERT_CHECK_EVERY_SEC (the API's own max-age). Unlike gps_lost this has no
+# minimum fleet size: late in the evening a handful of frozen vehicles leaves an
+# empty feed too. Context only: it never decides gps_lost or a publish.
 # Docs: https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi
 ALERT_URL = os.environ.get("ALERT_URL", "https://ubilling.net.ua/aerialalerts/")
 ALERT_REGION = "Львівська область"
@@ -388,16 +390,21 @@ def _should_publish(prev_entities: int | None, new_entities: int) -> bool:
     return new_entities >= prev_entities * COLLAPSE_RATIO
 
 
+def _mostly_stale(vehicles_in: int, vehicles_stale: int) -> bool:
+    """Whether most of the vehicles seen, however few, have no fresh position."""
+    return vehicles_in > 0 and vehicles_stale >= vehicles_in * GPS_LOST_STALE_RATIO
+
+
 def _gps_lost(vehicles_in: int, vehicles_stale: int) -> bool:
     """Whether the fleet as a whole has stopped reporting fresh positions."""
     return (vehicles_in >= GPS_LOST_MIN_VEHICLES
-            and vehicles_stale >= vehicles_in * GPS_LOST_STALE_RATIO)
+            and _mostly_stale(vehicles_in, vehicles_stale))
 
 
 def _air_raid() -> bool | None:
     """Whether an air-raid alert is on in ALERT_REGION; None when unknown.
 
-    Never raises: the answer only explains a GPS loss, so a failed check must
+    Never raises: the answer only explains stale positions, so a failed check must
     not cost the push.
     """
     global _alert_cache
@@ -636,8 +643,10 @@ def _push_once(client, gtfs_data: dict, model_data: dict, trackers: dict, live=N
     }
     gps_lost = _gps_lost(upstream["vehicles_in"], upstream["vehicles_stale"])
     upstream["gps_lost"] = gps_lost
-    # None = not checked (GPS is fine) or the check failed.
-    air_raid = _air_raid() if gps_lost else None
+    # None = not checked (positions are fresh) or the check failed.
+    air_raid = (_air_raid()
+                if _mostly_stale(upstream["vehicles_in"], upstream["vehicles_stale"])
+                else None)
     upstream["air_raid"] = air_raid
 
     if not gps_lost and not _should_publish(_last_published_entities, entities):

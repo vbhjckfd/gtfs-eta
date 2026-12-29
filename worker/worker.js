@@ -526,7 +526,8 @@ async function handleHealth(env) {
     vehicles_stale: numMeta(obj, "vehicles_stale"),
     feed_skew_sec: numMeta(obj, "feed_skew_sec"),
     gps_lost: numMeta(obj, "gps_lost") === 1,
-    // Air-raid alert in Lviv oblast; asked only while GPS is lost, else null.
+    // Air-raid alert in Lviv oblast; asked only while most
+    // vehicles are stale, else null.
     air_raid: { 0: false, 1: true }[numMeta(obj, "air_raid")] ?? null,
   };
 

@@ -114,7 +114,7 @@ This feed re-emits the upstream positions, enriched by the same inference pass:
   ```
 
 - `https://eta.lad.lviv.ua/feed/status.json` is a tiny sidecar rewritten at most once a minute, and at once when a push is blocked or GPS is lost or restored, or the `air_raid` value changes. It is a cheap freshness check that needs no protobuf parsing: `feed_timestamp`, `entities`, `vehicles_in`, `vehicles_stale`, `feed_skew_sec`, `gps_lost`, `air_raid`, `published`, `commit`.
-- `air_raid` (in both) says whether an air-raid alert is on in Lviv oblast, from the [Ubilling alerts API](https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi). It is checked only while GPS is lost, to tell likely jamming from an operator outage; otherwise, or if the check fails, it is `null`. Do not use it as an alert source.
+- `air_raid` (in both) says whether an air-raid alert is on in Lviv oblast, from the [Ubilling alerts API](https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi). It is checked only while 80% or more of the vehicles have no fresh position, however few are running, to tell likely jamming from an operator outage; otherwise, or if the check fails, it is `null`. Do not use it as an alert source.
 
 ### Terms
 

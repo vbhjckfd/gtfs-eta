@@ -402,6 +402,25 @@ def test_alert_api_is_not_asked_while_gps_works(monkeypatch):
     assert json.loads(client.body(push_feed.STATUS_KEY))["air_raid"] is None
 
 
+def test_small_stale_fleet_gets_the_alert_state_without_gps_loss(monkeypatch):
+    # 2026-12-29 21:25 UTC: 18 of 19 vehicles frozen during an alert. Too few to
+    # call GPS loss, but the feed was empty and air_raid said nothing.
+    _stub_alert(monkeypatch, _alert_payload(True))
+    client = _FakeClient()
+    _run_push(monkeypatch, client, 0, {"vehicles_in": 19, "vehicles_stale": 18})
+
+    status = json.loads(client.body(push_feed.STATUS_KEY))
+    assert status["gps_lost"] is False
+    assert status["air_raid"] is True
+    assert _feed_metadata(client)["air_raid"] == "1"
+
+
+def test_alert_api_is_not_asked_without_vehicles(monkeypatch):
+    calls = _stub_alert(monkeypatch, _alert_payload(True))
+    _run_push(monkeypatch, _FakeClient(), 0, {"vehicles_in": 0, "vehicles_stale": 0})
+    assert calls == []
+
+
 def test_failed_alert_check_is_not_retried_every_push(monkeypatch):
     calls = _stub_alert(monkeypatch, {})
     for _ in range(3):
