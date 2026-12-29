@@ -177,6 +177,18 @@ COLLAPSE_RATIO = 0.3
 GPS_LOST_STALE_RATIO = 0.8
 GPS_LOST_MIN_VEHICLES = 20  # below this the ratio is noise (night service)
 
+# Air-raid state of the oblast, to tell likely jamming from an operator outage.
+# Asked only while GPS is lost and at most once per ALERT_CHECK_EVERY_SEC (the
+# API's own max-age). Context only: it never decides gps_lost or a publish.
+# Docs: https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi
+ALERT_URL = os.environ.get("ALERT_URL", "https://ubilling.net.ua/aerialalerts/")
+ALERT_REGION = "Львівська область"
+ALERT_CHECK_EVERY_SEC = 60
+ALERT_TIMEOUT = 2  # the push waits for the answer, so keep it short
+# (monotonic time, answer) of the last check; failures are cached too, so a
+# dead API delays one push a minute rather than every one.
+_alert_cache: tuple[float, bool | None] | None = None
+
 # The stop /health checks for predicted arrivals (stop code 60, the busiest in
 # Lviv). Must match HEALTH_CHECK_STOP_ID in worker/worker.js; the worker only
 # trusts the stamped count when the stamped id matches its own.
@@ -197,10 +209,10 @@ _last_published_entities: int | None = None
 
 # status.json is small (timetable-api reads `gps_lost` from it; /health uses the
 # feed's own metadata), yet was one of three R2 writes per push. Rewrite it at most this
-# often, except when `published` or `gps_lost` flips, so a blocked pass shows at once.
+# often, except when one of the flags below changes, so a blocked pass shows at once.
 STATUS_EVERY_SEC = 60
-# (monotonic time, (published, gps_lost)) of the last status.json actually written.
-_last_status: tuple[float, tuple[bool, bool]] | None = None
+# (monotonic time, (published, gps_lost, air_raid)) of the last status.json written.
+_last_status: tuple[float, tuple[bool, bool, bool | None]] | None = None
 
 def _git_commit() -> str:
     """Short commit of the inference code producing this feed.
@@ -226,8 +238,9 @@ FEED_COMMIT = _git_commit()
 
 def __reset_cache() -> None:
     """Test seam: drop the cached last-good VP feed so cases stay isolated."""
-    global _vp_cache, _last_published_entities, _last_status
+    global _vp_cache, _last_published_entities, _last_status, _alert_cache
     _vp_cache = None
+    _alert_cache = None
     _last_published_entities = None
     _last_status = None
 
@@ -381,6 +394,30 @@ def _gps_lost(vehicles_in: int, vehicles_stale: int) -> bool:
             and vehicles_stale >= vehicles_in * GPS_LOST_STALE_RATIO)
 
 
+def _air_raid() -> bool | None:
+    """Whether an air-raid alert is on in ALERT_REGION; None when unknown.
+
+    Never raises: the answer only explains a GPS loss, so a failed check must
+    not cost the push.
+    """
+    global _alert_cache
+    now = time.monotonic()
+    if _alert_cache is not None and now - _alert_cache[0] < ALERT_CHECK_EVERY_SEC:
+        return _alert_cache[1]
+    alert: bool | None = None
+    try:
+        resp = requests.get(ALERT_URL, timeout=ALERT_TIMEOUT)
+        resp.raise_for_status()
+        value = resp.json()["states"][ALERT_REGION]["alertnow"]
+        if not isinstance(value, bool):
+            raise ValueError(f"unexpected alertnow {value!r}")
+        alert = value
+    except Exception as exc:  # noqa: BLE001 — unknown is an acceptable outcome
+        print(f"[warn] air-raid check failed: {exc!r}", flush=True)
+    _alert_cache = (now, alert)
+    return alert
+
+
 def _load_prev_entities(client) -> int | None:
     """Seed the collapse guard with the entity count of the feed being served.
 
@@ -446,7 +483,7 @@ def _put_status(client, payload: dict) -> None:
     """
     global _last_status
     now = time.monotonic()
-    state = (payload["published"], payload["gps_lost"])
+    state = (payload["published"], payload["gps_lost"], payload["air_raid"])
     if (_last_status is not None and _last_status[1] == state
             and now - _last_status[0] < STATUS_EVERY_SEC):
         return
@@ -599,6 +636,9 @@ def _push_once(client, gtfs_data: dict, model_data: dict, trackers: dict, live=N
     }
     gps_lost = _gps_lost(upstream["vehicles_in"], upstream["vehicles_stale"])
     upstream["gps_lost"] = gps_lost
+    # None = not checked (GPS is fine) or the check failed.
+    air_raid = _air_raid() if gps_lost else None
+    upstream["air_raid"] = air_raid
 
     if not gps_lost and not _should_publish(_last_published_entities, entities):
         msg = (
@@ -644,6 +684,8 @@ def _push_once(client, gtfs_data: dict, model_data: dict, trackers: dict, live=N
             "vehicles_stale": str(stats.get("vehicles_stale", 0)),
             "feed_skew_sec": str(stats.get("feed_skew_sec", 0)),
             "gps_lost": str(int(gps_lost)),
+            # Left out when unknown, so /health reports null rather than "no alert".
+            **({} if air_raid is None else {"air_raid": str(int(air_raid))}),
         },
     )
     # Cleaned VehiclePositions feed (corrected trip match, next stop, congestion)

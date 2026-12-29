@@ -66,9 +66,15 @@ class _FakeClient:
         raise KeyError(key)
 
 
+def _no_network(*args, **kwargs):
+    raise ConnectionError("network is off in tests")
+
+
 @pytest.fixture(autouse=True)
-def _isolate():
+def _isolate(monkeypatch):
     push_feed.__reset_cache()
+    # No test may reach the live alerts API; those that need an answer stub it.
+    monkeypatch.setattr(push_feed.requests, "get", _no_network)
     yield
     push_feed.__reset_cache()
 
@@ -329,6 +335,78 @@ def test_ordinary_staleness_is_not_gps_loss(monkeypatch, vehicles_in, vehicles_s
     _run_push(monkeypatch, client, 500,
               {"vehicles_in": vehicles_in, "vehicles_stale": vehicles_stale})
     assert json.loads(client.body(push_feed.STATUS_KEY))["gps_lost"] is False
+
+
+# ── air-raid check ───────────────────────────────────────────────────────────
+
+GPS_LOST = {"vehicles_in": 414, "vehicles_stale": 369}
+
+
+def _stub_alert(monkeypatch, payload) -> list:
+    """Answer the alerts API with *payload*; returns the list of calls made."""
+    calls: list = []
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return payload
+
+    def get(url, **kwargs):
+        calls.append(url)
+        return _Resp()
+
+    monkeypatch.setattr(push_feed.requests, "get", get)
+    return calls
+
+
+def _alert_payload(on) -> dict:
+    # The other region says the opposite, so reading the wrong one fails.
+    return {"states": {"Львівська область": {"alertnow": on},
+                       "Волинська область": {"alertnow": not on}}}
+
+
+def _feed_metadata(client) -> dict:
+    return next(p for p in client.puts if p["Key"] == push_feed.FEED_KEY)["Metadata"]
+
+
+@pytest.mark.parametrize("on, stamp", [(True, "1"), (False, "0")])
+def test_gps_loss_reports_the_alert_state(monkeypatch, on, stamp):
+    _stub_alert(monkeypatch, _alert_payload(on))
+    client = _FakeClient()
+    _run_push(monkeypatch, client, 5, GPS_LOST)
+
+    assert _feed_metadata(client)["air_raid"] == stamp
+    assert json.loads(client.body(push_feed.STATUS_KEY))["air_raid"] is on
+
+
+@pytest.mark.parametrize("payload", [None, {}, {"states": {}}, _alert_payload("false")])
+def test_unusable_alert_answer_is_unknown_and_still_publishes(monkeypatch, payload):
+    _stub_alert(monkeypatch, payload)
+    client = _FakeClient()
+    _run_push(monkeypatch, client, 5, GPS_LOST)
+
+    assert "air_raid" not in _feed_metadata(client)
+    status = json.loads(client.body(push_feed.STATUS_KEY))
+    assert status["air_raid"] is None
+    assert status["gps_lost"] is True
+
+
+def test_alert_api_is_not_asked_while_gps_works(monkeypatch):
+    calls = _stub_alert(monkeypatch, _alert_payload(True))
+    client = _FakeClient()
+    _run_push(monkeypatch, client, 500, {"vehicles_in": 414, "vehicles_stale": 13})
+
+    assert calls == []
+    assert json.loads(client.body(push_feed.STATUS_KEY))["air_raid"] is None
+
+
+def test_failed_alert_check_is_not_retried_every_push(monkeypatch):
+    calls = _stub_alert(monkeypatch, {})
+    for _ in range(3):
+        _run_push(monkeypatch, _FakeClient(), 5, GPS_LOST)
+    assert len(calls) == 1
 
 
 # ── parallel uploads ─────────────────────────────────────────────────────────

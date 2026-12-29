@@ -113,7 +113,8 @@ for e in feed.entity[:3]:
    "worker_commit":"a083227","feed_commit":"a083227"}
   ```
 
-- `https://eta.lad.lviv.ua/feed/status.json` — маленький супровідний файл, що оновлюється щонайбільше раз на хвилину, а якщо публікацію заблоковано чи GPS зник або відновився — одразу. Це дешева перевірка свіжості без розбору protobuf: `feed_timestamp`, `entities`, `vehicles_in`, `vehicles_stale`, `feed_skew_sec`, `gps_lost`, `published`, `commit`.
+- `https://eta.lad.lviv.ua/feed/status.json` — маленький супровідний файл, що оновлюється щонайбільше раз на хвилину, а якщо публікацію заблоковано чи GPS зник або відновився чи змінилося значення `air_raid` — одразу. Це дешева перевірка свіжості без розбору protobuf: `feed_timestamp`, `entities`, `vehicles_in`, `vehicles_stale`, `feed_skew_sec`, `gps_lost`, `air_raid`, `published`, `commit`.
+- `air_raid` (в обох) показує, чи триває повітряна тривога у Львівській області, за даними [API тривог Ubilling](https://wiki.ubilling.net.ua/doku.php?id=aerialalertsapi). Перевіряється лише тоді, коли GPS зник, щоб відрізнити ймовірне глушіння від збою в оператора; інакше або якщо перевірка не вдалася — `null`. Не використовуйте його як джерело сповіщень про тривогу.
 
 ### Умови
 

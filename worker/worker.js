@@ -526,6 +526,8 @@ async function handleHealth(env) {
     vehicles_stale: numMeta(obj, "vehicles_stale"),
     feed_skew_sec: numMeta(obj, "feed_skew_sec"),
     gps_lost: numMeta(obj, "gps_lost") === 1,
+    // Air-raid alert in Lviv oblast; asked only while GPS is lost, else null.
+    air_raid: { 0: false, 1: true }[numMeta(obj, "air_raid")] ?? null,
   };
 
   let stats = stampedFeedStats(obj);
@@ -558,6 +560,11 @@ async function handleHealth(env) {
   // alert doesn't send anyone reading this project's code. Decided by the push
   // daemon (push_feed._gps_lost). Not a fault during curfew: nothing runs then.
   if (upstream.gps_lost && !isCurfew(now)) {
+    const alertNote = upstream.air_raid === null
+      ? "air-raid alert state unknown"
+      : upstream.air_raid
+        ? "air-raid alert is on in Lviv oblast, likely jamming"
+        : "no air-raid alert in Lviv oblast";
     return jsonResponse({
       status: "gps_lost",
       feed_timestamp: timestamp,
@@ -566,7 +573,7 @@ async function handleHealth(env) {
       arrivals,
       ...upstream,
       detail: `${upstream.vehicles_stale}/${upstream.vehicles_in} vehicles have no ` +
-        `fresh GPS position; inference is healthy`,
+        `fresh GPS position; ${alertNote}; inference is healthy`,
       ...versions,
     }, 503);
   }
