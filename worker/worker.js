@@ -14,6 +14,8 @@
  *                  hours, requires stop 60 to have predicted arrivals.  Overnight
  *                  0 arrivals is healthy (transit isn't running), so the arrivals
  *                  check is gated on working hours to avoid false alarms.
+ *                  Fleet-wide GPS loss is `gps_lost`: 200 while an air-raid
+ *                  alert is confirmed, else 503.
  *                  Cached for 5 s by Workers Caching (HEALTH_CACHE_CONTROL).
  *
  * scheduled: fires every 5 minutes (wrangler.toml [triggers]) and dispatches
@@ -556,11 +558,18 @@ async function handleHealth(env) {
     }, 503);
   }
 
+  const hour = new Date(now * 1000).getUTCHours();
+  const workingHours = hour >= WORKING_HOURS_UTC_START && hour < WORKING_HOURS_UTC_END;
+
   // The fleet stopped sending fresh positions (jamming in an air-raid alert, an
   // operator outage). Its own status, so consumers can tell riders why, and an
   // alert doesn't send anyone reading this project's code. Decided by the push
   // daemon (push_feed._gps_lost). Not a fault during curfew: nothing runs then.
-  if (upstream.gps_lost && !isCurfew(now)) {
+  // The daemon never calls it for under 20 vehicles, but air_raid is only set
+  // when most of them are stale, so an alert explains an empty busiest stop too.
+  // HTTP 200 in a confirmed alert: nothing here is broken, so nobody is paged.
+  if ((upstream.gps_lost && !isCurfew(now)) ||
+      (upstream.air_raid && workingHours && arrivals === 0)) {
     const alertNote = upstream.air_raid === null
       ? "air-raid alert state unknown"
       : upstream.air_raid
@@ -573,17 +582,15 @@ async function handleHealth(env) {
       entities,
       arrivals,
       ...upstream,
+      gps_lost: true,
       detail: `${upstream.vehicles_stale}/${upstream.vehicles_in} vehicles have no ` +
         `fresh GPS position; ${alertNote}; inference is healthy`,
       ...versions,
-    }, 503);
+    }, upstream.air_raid ? 200 : 503);
   }
 
   // During working hours the busiest stop must have predicted arrivals;
   // outside them, 0 arrivals is expected (transit isn't running).
-  const hour = new Date(now * 1000).getUTCHours();
-  const workingHours = hour >= WORKING_HOURS_UTC_START && hour < WORKING_HOURS_UTC_END;
-
   if (workingHours && arrivals === 0) {
     return jsonResponse({
       status: "degraded",

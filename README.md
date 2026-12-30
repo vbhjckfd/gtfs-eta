@@ -105,7 +105,7 @@ This feed re-emits the upstream positions, enriched by the same inference pass:
 
 ### Freshness and status
 
-- `GET https://gtfs-eta.vbhjckfd.workers.dev/health` returns JSON with HTTP **200** when the feed is fresh. It returns **503** if the feed is older than 180 s, or if GPS is lost across the fleet (`"status":"gps_lost"`, 80% or more of the vehicles without a fresh position; not reported during the 00:00–05:00 curfew), or if no arrivals are predicted during service hours at a central stop (sign 60, `stop_id` 4577).
+- `GET https://gtfs-eta.vbhjckfd.workers.dev/health` returns JSON with HTTP **200** when the feed is fresh. It returns **503** if the feed is older than 180 s, or if GPS is lost across the fleet (`"status":"gps_lost"`, 80% or more of the vehicles without a fresh position; not reported during the 00:00–05:00 curfew), or if no arrivals are predicted during service hours at a central stop (sign 60, `stop_id` 4577). While an air-raid alert is confirmed (`"air_raid":true`), GPS loss returns **200** instead, still with `"status":"gps_lost"`, and so does a central stop without arrivals when most vehicles are stale: check `status`, not only the HTTP code.
 
   ```json
   {"status":"ok","age_sec":4,"entities":544,"stop_code":60,"arrivals":34,
@@ -389,7 +389,7 @@ curl "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/analytics_eng
 src/                 Python library (features, labelling, training, inference)
 scripts/             Pipeline and operational scripts (run_pipeline.py, push_feed.py, …)
 worker/              Cloudflare Worker — docs page, /health, cron, watchdog, legacy redirects
-tests/               Smoke tests against the live feed
+tests/               Unit tests, and smoke tests against the live feed
 data/
   gtfs_static/       Local copy of GTFS static
   training/          Gold parquets, one per day (+ side/ tables)

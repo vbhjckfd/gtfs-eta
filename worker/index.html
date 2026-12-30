@@ -171,7 +171,7 @@ for e in feed.entity[:3]:
 </ul>
 
 <h2>Status</h2>
-<p><a href="https://gtfs-eta.vbhjckfd.workers.dev/health"><code>gtfs-eta.vbhjckfd.workers.dev/health</code></a> returns JSON with HTTP 200 when the feed is fresh. It returns 503 if the feed is more than 3 minutes old, or if no arrivals are predicted at a central stop during service hours.</p>
+<p><a href="https://gtfs-eta.vbhjckfd.workers.dev/health"><code>gtfs-eta.vbhjckfd.workers.dev/health</code></a> returns JSON with HTTP 200 when the feed is fresh. It returns 503 if the feed is more than 3 minutes old, or if no arrivals are predicted at a central stop during service hours, or if most vehicles lose GPS. During an air-raid alert, GPS loss returns 200 with <code>"status":"gps_lost"</code>.</p>
 
 <h2>Terms</h2>
 <p>The feed data is licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>: free to use in apps, journey planners and research, commercial use included, as long as you credit "lad.lviv.ua". The code is under the MIT License. GTFS static belongs to its publisher, Львівавтодор. Please keep polling to a reasonable rate. The data comes with no warranty: predictions are estimates.</p>
@@ -248,7 +248,7 @@ for e in feed.entity[:3]:
 </ul>
 
 <h2>Стан</h2>
-<p><a href="https://gtfs-eta.vbhjckfd.workers.dev/health"><code>gtfs-eta.vbhjckfd.workers.dev/health</code></a> повертає JSON із HTTP 200, коли фід свіжий. Він повертає 503, якщо фіду понад 3 хвилини, або якщо в години руху немає прогнозів для центральної зупинки.</p>
+<p><a href="https://gtfs-eta.vbhjckfd.workers.dev/health"><code>gtfs-eta.vbhjckfd.workers.dev/health</code></a> повертає JSON із HTTP 200, коли фід свіжий. Він повертає 503, якщо фіду понад 3 хвилини, або якщо в години руху немає прогнозів для центральної зупинки, або якщо GPS зник у більшості машин. Під час повітряної тривоги зникнення GPS повертає 200 зі <code>"status":"gps_lost"</code>.</p>
 
 <h2>Умови</h2>
 <p>Дані фідів поширюються за ліцензією <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>: їх можна вільно використовувати в застосунках, планувальниках поїздок і дослідженнях, зокрема комерційно, якщо зазначати «lad.lviv.ua». Код — під ліцензією MIT. GTFS static належить видавцеві, Львівавтодору. Будь ласка, опитуйте помірно. Гарантій немає: прогнози — це оцінки.</p>

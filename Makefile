@@ -1,7 +1,7 @@
 .PHONY: install pipeline pipeline-date train learn export deploy r2-lifecycle share-assets r2-cors og \
         sanity validate-off-route \
         check-gtfs check-snapshots \
-        push-feed serve-feed smoke score route-mae review-quality diagnose \
+        push-feed serve-feed test-worker smoke score route-mae review-quality diagnose \
         measure-dwell help
 
 # Days processed concurrently by `make pipeline` / `make learn`.
@@ -112,6 +112,10 @@ push-feed:
 serve-feed:
 	$(KEEP_AWAKE) python scripts/push_feed.py --loop 10
 
+## Unit-test the worker's /health verdicts (no network)
+test-worker:
+	bash -c 'source ~/.nvm/nvm.sh && nvm use 24 && node --test tests/worker_health.test.mjs'
+
 ## Smoke-test the live worker as a drop-in TripUpdates feed.
 ## Override target with SMOKE_URL=... (e.g. a preview deploy or local dev).
 smoke:
@@ -169,6 +173,7 @@ help:
 	@echo ""
 	@echo "  push-feed            Push one TripUpdates snapshot to R2"
 	@echo "  serve-feed           Push to R2 every 10 s (live feed daemon)"
+	@echo "  test-worker          Unit-test the worker's /health verdicts"
 	@echo "  smoke                Smoke-test the live worker feed"
 	@echo "  score DATE=          Score live ETA quality for a day (default: today)"
 	@echo "  route-mae DATE=      Print a day's per-route MAE digest (default: the day that just closed)"
