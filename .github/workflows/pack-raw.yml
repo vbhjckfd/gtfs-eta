@@ -3,6 +3,7 @@ name: Pack old raw snapshots
 # raw/ grows ~400 MB/day as ~8.6k objects and nothing reads past the 36-day
 # retrain window by default. Pack each day older than 45 days into one xz tar
 # (~8x smaller) and delete the originals; src.snapshots reads either form.
+# gtfs-loda is the regional bus bucket (gtfs-collector), same layout.
 on:
   workflow_dispatch:
   schedule:
@@ -19,6 +20,10 @@ jobs:
   pack:
     runs-on: ubuntu-latest
     timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        bucket: [gtfs-lviv, gtfs-loda]
 
     steps:
       - uses: actions/checkout@v5
@@ -36,5 +41,5 @@ jobs:
           R2_ACCOUNT_ID:        ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID:     ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET:            gtfs-lviv
+          R2_BUCKET:            ${{ matrix.bucket }}
         run: python scripts/pack_raw.py
